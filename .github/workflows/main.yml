@@ -1,0 +1,45 @@
+name: Temporary Windows RDP (Tailscale)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Create RDP user and enable RDP
+        shell: pwsh
+        run: |
+          $user = "yamamoto149"
+          $pass = ConvertTo-SecureString "Hirosue185!" -AsPlainText -Force
+          New-LocalUser -Name $user -Password $pass -FullName $user -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group "Administrators" -Member $user
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $user
+
+          $rdpPath = "HKLM:\System\CurrentControlSet\Control\Terminal Server"
+          Set-ItemProperty -Path $rdpPath -Name "fDenyTSConnections" -Value 0
+          Set-ItemProperty -Path "$rdpPath\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 1
+
+          Start-Service TermService
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Get-LocalUser -Name $user | Select-Object Name, Enabled
+          Get-NetTCPConnection -LocalPort 3389
+
+      - name: Connect Tailscale
+        shell: pwsh
+        env:
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+        run: |
+          winget install --id Tailscale.Tailscale -e --silent --accept-package-agreements --accept-source-agreements
+          $tsExe = "C:\Program Files\Tailscale\tailscale.exe"
+          Start-Service Tailscale -ErrorAction SilentlyContinue
+          & $tsExe up --authkey="$env:TS_AUTHKEY" --hostname="gh-rdp-${{ github.run_id }}" --accept-routes
+          $ip = (& $tsExe ip -4).Trim()
+          Write-Output "TAILSCALE_IPV4=$ip"
+          & $tsExe status
+
+      - name: Hold session
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 3000
