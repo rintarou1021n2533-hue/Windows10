@@ -1,4 +1,4 @@
-name: Temporary Windows RDP (Tailscale)
+name: rdp
 
 on:
   workflow_dispatch:
@@ -6,26 +6,8 @@ on:
 jobs:
   rdp:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
     steps:
-      - name: Create RDP user and enable RDP
-        shell: pwsh
-        run: |
-          $user = "yamamoto149"
-          $pass = ConvertTo-SecureString "Hirosue185!" -AsPlainText -Force
-          New-LocalUser -Name $user -Password $pass -FullName $user -PasswordNeverExpires | Out-Null
-          Add-LocalGroupMember -Group "Administrators" -Member $user
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $user
-
-          $rdpPath = "HKLM:\System\CurrentControlSet\Control\Terminal Server"
-          Set-ItemProperty -Path $rdpPath -Name "fDenyTSConnections" -Value 0
-          Set-ItemProperty -Path "$rdpPath\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 1
-
-          Start-Service TermService
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          Get-LocalUser -Name $user | Select-Object Name, Enabled
-          Get-NetTCPConnection -LocalPort 3389
-
       - name: Connect Tailscale
         shell: pwsh
         env:
@@ -33,13 +15,25 @@ jobs:
         run: |
           winget install --id Tailscale.Tailscale -e --silent --accept-package-agreements --accept-source-agreements
           $tsExe = "C:\Program Files\Tailscale\tailscale.exe"
-          Start-Service Tailscale -ErrorAction SilentlyContinue
-          & $tsExe up --authkey="$env:TS_AUTHKEY" --hostname="gh-rdp-${{ github.run_id }}" --accept-routes
+          & $tsExe up --authkey=$env:TS_AUTHKEY --hostname=gha-rdp
           $ip = (& $tsExe ip -4).Trim()
+          if (-not $ip) { throw "Tailscale IP not obtained" }
           Write-Output "TAILSCALE_IPV4=$ip"
-          & $tsExe status
+
+      - name: Configure RDP User
+        shell: pwsh
+        run: |
+          $user = "yamamoto149"
+          $pass = ConvertTo-SecureString "Hirosue185!" -AsPlainText -Force
+          New-LocalUser -Name $user -Password $pass -FullName $user -PasswordNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member $user
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $user
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
 
       - name: Hold session
         shell: pwsh
         run: |
-          Start-Sleep -Seconds 3000
+          while ($true) {
+            Start-Sleep -Seconds 300
+          }
